@@ -334,15 +334,53 @@ main{ max-width:720px; margin:0 auto; padding:14px 16px 110px; }
   color:#171204; border-color:var(--gold);
 }
 .timerknopf{ width:100%; margin:8px 0; }
+.timer-hinweis{ color:var(--leise); font-size:.82rem; margin:8px 0 2px; }
 .pause-box{
   margin:12px 0; padding:16px; text-align:center;
   border:1px solid var(--gold-tief); border-radius:16px;
   background:linear-gradient(160deg, rgba(217,180,91,.08), var(--panel));
   animation:auftauchen .2s ease;
 }
-.pause-box.halte{ border-color:var(--gruen); }
+.pause-box.halte{ border-color:var(--gruen); background:linear-gradient(160deg, rgba(125,168,123,.12), var(--panel)); }
+.pause-box.halte .pause-zeit{ color:#bfe0bd; }
+.pause-box.bereit{ border-color:var(--gold); }
+.pause-box.bereit .pause-zeit{ animation:pochen 1s ease-in-out infinite; }
+.pause-box.wechsel{ border-color:#d99a5b; background:linear-gradient(160deg, rgba(217,154,91,.12), var(--panel)); }
+.pause-box.ruhend{ opacity:.8; border-style:dashed; }
 .pause-titel{ color:var(--leise); font-size:.8rem; text-transform:uppercase; letter-spacing:.14em; }
 .pause-zeit{ font-family:"Cinzel", serif; font-size:2.6rem; color:var(--gold-hell); margin:4px 0; }
+@keyframes pochen{ 0%,100%{ transform:scale(1); } 50%{ transform:scale(1.09); } }
+
+/* Auto-Schalter im Player-Kopf */
+.auto-schalter{ font-size:.7rem; letter-spacing:.06em; padding:5px 9px; white-space:nowrap; }
+.auto-schalter.an{ color:var(--gold-hell); border-color:var(--gold-tief); background:rgba(217,180,91,.1); }
+
+/* Strichzeichnungen */
+.zeichnung-rahmen{
+  margin:12px 0 6px; padding:6px 4px;
+  border:1px solid var(--rand); border-radius:16px;
+  background:radial-gradient(300px 140px at 50% 40%, rgba(217,180,91,.07), transparent 70%), #0e0c09;
+}
+.zeichnung-rahmen.klein{ margin:10px 0; }
+.zeichnung{ display:block; width:100%; height:auto; max-height:210px; color:var(--gold); }
+.zeichnung-rahmen.klein .zeichnung{ max-height:150px; }
+.zg-linie, .zg-kopf{
+  fill:none; stroke:var(--gold-hell); stroke-width:3.4;
+  stroke-linecap:round; stroke-linejoin:round;
+}
+.zg-kopf{ fill:rgba(243,220,154,.16); stroke-width:3; }
+.zg-fern{ stroke:var(--gold-tief); stroke-width:2.8; }
+.zg-boden{ stroke:var(--rand); stroke-width:2.5; stroke-linecap:round; }
+.zg-geraet{ stroke:#6f6350; stroke-width:3.4; stroke-linecap:round; fill:none; }
+.zg-geraet-f{ fill:#332d23; stroke:#6f6350; stroke-width:2; }
+.zg-matte{ fill:#2a241b; stroke:#4a4030; stroke-width:1.5; }
+.zg-wand{ fill:#241f18; }
+.zg-wandflaeche{ fill:none; stroke:#3c3428; stroke-width:2; stroke-dasharray:5 5; }
+.zg-hantel{ stroke:var(--gold); stroke-width:6; stroke-linecap:round; }
+.zg-pfeil{ stroke:var(--gruen); stroke-width:2.4; fill:none; color:var(--gruen); opacity:.85; }
+@media (prefers-reduced-motion: reduce){
+  .zeichnung animate{ display:none; }
+}
 .player-fuss{
   max-width:620px; margin:18px auto 0; display:flex; gap:8px; justify-content:space-between;
 }

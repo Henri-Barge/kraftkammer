@@ -442,6 +442,7 @@ function zeigeUebungsDetail(uid){
   modal('<div class="detail">'+
     '<h3>'+esc(u.name)+'</h3>'+
     '<div class="detail-meta">'+levelPunkte(u.level)+' · '+esc(u.muskeln.join(', '))+(u.geraet.length ? '<br>Gerät: '+esc(u.geraet.join(', ')) : '<br>Ohne Gerät')+'</div>'+
+    (ZEICHNUNG.hat(u.id) ? '<div class="zeichnung-rahmen klein">'+ZEICHNUNG.svg(u.id)+'</div>' : '')+
     '<p>'+esc(u.besch)+'</p>'+
     '<ol class="schritte">'+u.schritte.map(s => '<li>'+esc(s)+'</li>').join('')+'</ol>'+
     hinweisHtml(u, true)+
@@ -559,8 +560,11 @@ function obAbschliessen(){
 // ================================================================
 // PLAYER
 // ================================================================
-let seq = null; // {name, art, items:[{uid,dos,pause,warm,satz}], idx, start, timer:{...}}
+// seq.modus: 'ruht' | 'bereit' | 'laeuft' | 'wechsel' | 'pause' | 'angehalten'
+let seq = null;
 let timerIv = null;
+let autoAn = localStorage.getItem('kk_auto') !== 'aus';
+let wachSperre = null;
 
 function normEinheit(liste){
   return liste.map(x => {
@@ -578,11 +582,26 @@ function starteEinheit(name, art, hauptItems, mitWarmup){
     const w = warmupFuer(items.filter(i => !i.warm), p).map(it => Object.assign({satz:0}, it));
     items = w.concat(items);
   }
-  seq = { name, art, items, idx:0, start:Date.now(), timer:null };
+  seq = { name, art, items, idx:0, start:Date.now(), modus:'ruht', rest:0 };
   $('#player').classList.add('offen');
   document.body.classList.add('fixiert');
-  renderPlayer();
+  wachSperreAn();
+  zeigeUebung(0);
 }
+
+// Bildschirm während des Trainings anlassen
+function wachSperreAn(){
+  if(!navigator.wakeLock) return;
+  navigator.wakeLock.request('screen').then(s => { wachSperre = s; }).catch(() => {});
+}
+function wachSperreAus(){
+  if(wachSperre){ try{ wachSperre.release(); }catch(e){} wachSperre = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if(document.visibilityState!=='visible' || !seq) return;
+  if(!wachSperre) wachSperreAn();
+  if(timerIv) tick();   // im Hintergrund verpasste Zeit sofort nachholen
+});
 
 function starteVorlage(vid){
   const v = DB.vorlagen.find(x => x.id===vid);
@@ -606,32 +625,47 @@ function starteSchulter(){
   starteEinheit(DB.schulterWerkstatt.name, 'schulter', normEinheit(DB.schulterWerkstatt.einheit), false);
 }
 
-function renderPlayer(){
+// ---------- Übung anzeigen (volles Neuzeichnen) ----------
+function zeigeUebung(idx){
   stoppeTimer();
+  if(!seq) return;
+  seq.idx = idx;
+  if(idx >= seq.items.length){ renderZusammenfassung(); return; }
+  const it = seq.items[idx];
+  it.seite = 1;
+  renderPlayer();
+  satzAutomatik();
+}
+
+// Startet bei Zeit-Übungen automatisch den Bereitmachen-Countdown
+function satzAutomatik(){
+  const it = seq.items[seq.idx];
+  if(!autoAn || !it.dos.z){ setzeModus('ruht'); return; }
+  setzeTimer('bereit', it.warm ? 3 : 5);
+}
+
+function renderPlayer(){
   const pl = $('#player');
-  if(!seq){ pl.classList.remove('offen'); document.body.classList.remove('fixiert'); return; }
+  if(!seq){ pl.classList.remove('offen'); document.body.classList.remove('fixiert'); wachSperreAus(); return; }
   if(seq.idx >= seq.items.length){ renderZusammenfassung(); return; }
   const it = seq.items[seq.idx];
   const u = U(it.uid);
-  const d = it.dos;
   const gesamt = seq.items.length;
-  const saetze = [];
-  for(let i=1; i<=d.s; i++){
-    saetze.push('<button class="satz'+(it.satz>=i?' fertig':'')+(it.satz===i-1?' dran':'')+'" data-a="satz" data-wert="'+i+'">'+(it.satz>=i?'✓':i)+'</button>');
-  }
   pl.innerHTML = '<div class="player-kopf">'+
       '<button class="knopf leise" data-a="player-zu">✕</button>'+
       '<div class="player-fortschritt"><i style="width:'+Math.round(100*seq.idx/gesamt)+'%"></i></div>'+
-      '<span class="player-zaehler">'+(seq.idx+1)+' / '+gesamt+'</span></div>'+
+      '<button class="knopf mini auto-schalter'+(autoAn?' an':'')+'" data-a="auto-um" title="Timer laufen automatisch durch">'+
+        (autoAn ? '▶▶ Auto' : '✋ Manuell')+'</button>'+
+      '<span class="player-zaehler">'+(seq.idx+1)+'/'+gesamt+'</span></div>'+
     '<div class="player-inhalt">'+
       (it.warm ? '<div class="karte-tag">AUFWÄRMEN</div>' : '')+
       (it.getauscht ? '<div class="karte-tag tausch">ALTERNATIVE GEWÄHLT</div>' : '')+
       '<h2 class="player-name">'+esc(u.name)+'</h2>'+
       '<div class="detail-meta">'+levelPunkte(u.level)+' · '+esc(u.muskeln.join(', '))+(u.geraet.length ? ' · '+esc(u.geraet.join(' + ')) : '')+'</div>'+
+      (ZEICHNUNG.hat(it.uid) ? '<div class="zeichnung-rahmen">'+ZEICHNUNG.svg(it.uid)+'</div>' : '')+
       '<div class="dos-anzeige">'+dosText(it)+(u.typ==='seiten' ? ' <small>(je Seite)</small>' : '')+'</div>'+
-      '<div class="satz-reihe">'+saetze.join('')+'</div>'+
-      (d.z ? '<button class="knopf gold gross timerknopf" data-a="halte-timer">▶ '+d.z+' s Timer starten</button>' : '')+
-      '<div id="timer-anzeige"></div>'+
+      '<div class="satz-reihe" id="satz-reihe">'+satzKreise(it)+'</div>'+
+      '<div id="timer-box"></div>'+
       '<p class="player-besch">'+esc(u.besch)+'</p>'+
       '<ol class="schritte">'+u.schritte.map(x => '<li>'+esc(x)+'</li>').join('')+'</ol>'+
       hinweisHtml(u)+
@@ -641,74 +675,168 @@ function renderPlayer(){
       '<button class="knopf" data-a="weiter-uebung">'+(seq.idx+1>=gesamt ? 'Abschließen' : 'Überspringen ➤')+'</button>'+
     '</div>';
   pl.scrollTop = 0;
+  malTimerBox();
+}
+
+function satzKreise(it){
+  let h = '';
+  for(let i=1; i<=it.dos.s; i++){
+    h += '<button class="satz'+(it.satz>=i?' fertig':'')+(it.satz===i-1?' dran':'')+'" data-a="satz">'+(it.satz>=i?'✓':i)+'</button>';
+  }
+  return h;
+}
+function malSaetze(){
+  const el = $('#satz-reihe');
+  if(el && seq) el.innerHTML = satzKreise(seq.items[seq.idx]);
+}
+
+// ---------- Timer-Box (wird allein aktualisiert, damit die Zeichnung ruhig bleibt) ----------
+function malTimerBox(){
+  const el = $('#timer-box');
+  if(!el || !seq) return;
+  const it = seq.items[seq.idx];
+  const u = U(it.uid);
+  const bekannt = ['ruht','bereit','laeuft','wechsel','pause','angehalten'];
+  const m = bekannt.includes(seq.modus) ? seq.modus : 'ruht';
+  const proSeite = u.typ==='seiten' && it.dos.z;
+
+  if(m==='ruht'){
+    el.innerHTML = it.dos.z
+      ? '<button class="knopf gold gross timerknopf" data-a="timer-los">▶ '+it.dos.z+' s starten</button>'
+      : '<div class="timer-hinweis">Satz geschafft? Tippe oben auf den Kreis.</div>';
+    return;
+  }
+  if(m==='bereit'){
+    el.innerHTML = box('bereit', 'Fertig machen'+(proSeite ? ' – Seite '+it.seite : ''), seq.rest+' s',
+      '<button class="knopf mini" data-a="timer-los">Sofort starten</button>'+
+      '<button class="knopf mini" data-a="timer-anhalten">⏸</button>');
+    return;
+  }
+  if(m==='laeuft'){
+    const titel = (it.warm || u.sub==='sanft' || u.sub==='dehnen') ? 'Los geht’s' : 'Halten';
+    el.innerHTML = box('halte', titel+(proSeite ? ' – Seite '+it.seite : ''), seq.rest+' s',
+      '<button class="knopf mini" data-a="timer-neu">↻ Neu</button>'+
+      '<button class="knopf mini" data-a="timer-anhalten">⏸ Anhalten</button>');
+    return;
+  }
+  if(m==='wechsel'){
+    el.innerHTML = box('wechsel', 'Seite wechseln!', seq.rest+' s',
+      '<button class="knopf mini gold" data-a="timer-los">Bin bereit ➤</button>');
+    return;
+  }
+  if(m==='pause'){
+    el.innerHTML = box('', seq.pauseDanach ? 'Kurz durchatmen – dann die nächste Übung' : 'Satzpause', zeitFmt(seq.rest),
+      '<button class="knopf mini" data-a="pause-plus">+30 s</button>'+
+      '<button class="knopf mini" data-a="timer-anhalten">⏸</button>'+
+      '<button class="knopf mini gold" data-a="pause-skip">Weiter ➤</button>');
+    return;
+  }
+  if(m==='angehalten'){
+    el.innerHTML = box('ruhend', 'Angehalten', zeitFmt(seq.rest),
+      '<button class="knopf mini gold" data-a="timer-weiter">▶ Weiter</button>'+
+      '<button class="knopf mini" data-a="timer-neu">↻ Neu</button>');
+  }
+}
+function box(art, titel, zeit, knoepfe){
+  return '<div class="pause-box '+art+'"><div class="pause-titel">'+esc(titel)+'</div>'+
+    '<div class="pause-zeit">'+zeit+'</div>'+
+    '<div class="knopfreihe mitte">'+knoepfe+'</div></div>';
+}
+
+// ---------- Zustandsautomat ----------
+function setzeModus(m){ stoppeTimer(); seq.modus = m; malTimerBox(); }
+
+// Timer rechnen mit echter Uhrzeit statt Tick-Zählen – sonst verzählen sie sich,
+// sobald der Browser die App im Hintergrund drosselt (Bildschirm aus, App gewechselt).
+function setzeTimer(modus, sek){
+  stoppeTimer();
+  seq.modus = modus;
+  seq.rest = sek;
+  seq.endeMs = Date.now() + sek*1000;
+  seq.zuletztGepiept = sek + 1;
+  malTimerBox();
+  timerIv = setInterval(tick, 250);
+}
+function stoppeTimer(){ if(timerIv){ clearInterval(timerIv); timerIv = null; } }
+
+function tick(){
+  if(!seq){ stoppeTimer(); return; }
+  const rest = Math.ceil((seq.endeMs - Date.now()) / 1000);
+  if(rest > 0){
+    if(rest !== seq.rest){
+      seq.rest = rest;
+      if(rest < seq.zuletztGepiept){
+        seq.zuletztGepiept = rest;
+        if(seq.modus==='bereit' && rest<=3) piep(660, .07);
+        else if(seq.modus==='laeuft' && rest<=3) piep(770, .06);
+        else if(seq.modus==='wechsel' && rest<=2) piep(660, .07);
+        else if(seq.modus==='pause' && rest<=3) piep(620, .06);
+      }
+      malTimerBox();
+    }
+    return;
+  }
+  seq.rest = 0;
+  stoppeTimer();
+  switch(seq.modus){
+    case 'bereit':  starteHalten(); break;
+    case 'wechsel': seq.items[seq.idx].seite = 2; starteHalten(); break;
+    case 'laeuft':  halteFertig(); break;
+    case 'pause':   pauseVorbei(); break;
+    default: malTimerBox();
+  }
+}
+
+function starteHalten(){
+  const it = seq.items[seq.idx];
+  piep(990, .12);
+  setzeTimer('laeuft', it.dos.z);
+}
+function halteFertig(){
+  const it = seq.items[seq.idx];
+  const u = U(it.uid);
+  // Bei „je Seite“-Halteübungen läuft der Timer zweimal
+  if(u.typ==='seiten' && it.seite===1){
+    piep(880, .1);
+    setzeTimer('wechsel', 6);
+    return;
+  }
+  satzGeschafft();
 }
 
 function satzGeschafft(){
   const it = seq.items[seq.idx];
   it.satz++;
-  piep(880, .09);
+  it.seite = 1;
+  piep(880, .09); setTimeout(() => piep(1180, .12), 120);
+  malSaetze();
+  const letzteUebung = seq.idx+1 >= seq.items.length;
   if(it.satz >= it.dos.s){
-    if(seq.idx+1 >= seq.items.length){ seq.idx++; renderPlayer(); return; }
-    weiterNachPause(Math.min(it.pause || U(it.uid).pause || 60, 90), true);
+    if(letzteUebung){ zeigeUebung(seq.idx+1); return; }
+    startePause(Math.min(it.pause || U(it.uid).pause || 60, 90), true);
   } else {
-    weiterNachPause(it.pause || U(it.uid).pause || 60, false);
+    startePause(it.pause || U(it.uid).pause || 60, false);
   }
 }
-function weiterNachPause(sek, dannWeiter){
-  if(seq.items[seq.idx].warm){ // beim Aufwärmen keine langen Pausen
-    if(dannWeiter){ seq.idx++; renderPlayer(); } else renderPlayer();
-    return;
-  }
-  zeigePause(sek, dannWeiter);
-}
-function zeigePause(sek, dannWeiter){
-  stoppeTimer();
-  let rest = sek;
-  renderPlayer();
+
+function startePause(sek, dannWeiter){
   seq.pauseDanach = dannWeiter;
-  const el = $('#timer-anzeige');
-  if(el){
-    el.innerHTML = '<div class="pause-box"><div class="pause-titel">'+(dannWeiter?'Kurz durchatmen – gleich die nächste Übung':'Pause')+'</div>'+
-      '<div class="pause-zeit" id="pause-zeit">'+zeitFmt(rest)+'</div>'+
-      '<div class="knopfreihe mitte"><button class="knopf mini" data-a="pause-plus">+30 s</button>'+
-      '<button class="knopf mini gold" data-a="pause-skip">Weiter ➤</button></div></div>';
-  }
-  const tick = () => { const z = $('#pause-zeit'); if(z) z.textContent = zeitFmt(rest); };
-  timerIv = setInterval(() => {
-    rest--;
-    if(rest<=0){ pauseFertig(); } else tick();
-  }, 1000);
-  seq.pauseRestPlusFn = r => { rest += r; tick(); };
+  const kurz = seq.items[seq.idx].warm;   // Aufwärmen: nur kurz durchatmen
+  setzeTimer('pause', kurz ? Math.min(sek, 12) : sek);
 }
-function pauseFertig(){
-  stoppeTimer();
-  piep(660, .12); setTimeout(() => piep(990, .15), 160);
-  if(seq && seq.pauseDanach){ seq.idx++; }
-  if(seq) renderPlayer();
+function pauseVorbei(){
+  piep(660, .12); setTimeout(() => piep(990, .16), 160);
+  if(seq.pauseDanach){ zeigeUebung(seq.idx+1); return; }
+  satzAutomatik();   // nächster Satz derselben Übung
 }
-function halteTimer(){
-  stoppeTimer();
-  const it = seq.items[seq.idx];
-  const u = U(it.uid);
-  let rest = it.dos.z;
-  piep(990, .1);
-  const titel = (it.warm || u.tags.includes('mobi') && u.sub==='sanft') ? 'Los – im eigenen Tempo!' : 'Halten!';
-  const el = $('#timer-anzeige');
-  if(el){
-    el.innerHTML = '<div class="pause-box halte"><div class="pause-titel">'+titel+'</div><div class="pause-zeit" id="halte-zeit">'+rest+' s</div>'+
-      '<div class="knopfreihe mitte"><button class="knopf mini" data-a="timer-stopp">Abbrechen</button></div></div>';
-  }
-  timerIv = setInterval(() => {
-    rest--;
-    if(rest<=0){ stoppeTimer(); satzGeschafft(); }
-    else { if(rest<=3) piep(770, .06); const z = $('#halte-zeit'); if(z) z.textContent = rest+' s'; }
-  }, 1000);
-}
-function stoppeTimer(){ if(timerIv){ clearInterval(timerIv); timerIv = null; } }
 
 function zeigeAlternativen(){
   const it = seq.items[seq.idx];
   const u = U(it.uid);
+  stoppeTimer();
+  seq.vorherModus = seq.modus;
+  seq.modus = 'angehalten';
+  malTimerBox();
   const ids = [].concat(u.leichter||[], u.alt||[], u.schwerer||[])
     .filter((x,i,a) => x && a.indexOf(x)===i && x!==it.uid && U(x));
   const liste = ids.map(id => {
@@ -716,7 +844,7 @@ function zeigeAlternativen(){
     return '<div class="bau-zeile klick" role="button" tabindex="0" data-a="tausche" data-wert="'+id+'"><div class="bau-zeile-info"><b>'+esc(a.name)+'</b> '+levelPunkte(a.level)+'<small>'+esc(a.besch)+'</small></div></div>';
   }).join('') || '<div class="fussnote">Keine direkte Alternative hinterlegt – du kannst die Übung überspringen.</div>';
   modal('<h3>Alternative wählen</h3><p class="fussnote">Zu schwer, zwickt oder Gerät belegt? Nimm eine Variante – zählt genauso.</p>'+liste+
-    '<div class="knopfreihe"><button class="knopf" data-a="modal-zu">Abbrechen</button></div>');
+    '<div class="knopfreihe"><button class="knopf" data-a="player-weiter">Abbrechen</button></div>');
 }
 function tauscheUebung(id){
   const it = seq.items[seq.idx];
@@ -725,11 +853,12 @@ function tauscheUebung(id){
   it.satz = 0;
   it.getauscht = true;
   schliesseModal();
-  renderPlayer();
+  zeigeUebung(seq.idx);
 }
 
 function renderZusammenfassung(){
   stoppeTimer();
+  wachSperreAus();
   const dauer = Math.max(1, Math.round((Date.now()-seq.start)/60000));
   const haupt = seq.items.filter(i => !i.warm).length;
   const saetze = seq.items.reduce((a,i) => a+i.satz, 0);
@@ -763,8 +892,11 @@ function renderZusammenfassung(){
 
 function playerSchliessen(){
   if(seq && seq.idx < seq.items.length){
+    stoppeTimer();
+    seq.vorherModus = seq.modus;
+    seq.modus = 'angehalten';
     modal('<h3>Einheit beenden?</h3><p class="fussnote">Der Fortschritt dieser Einheit wird nicht gespeichert.</p>'+
-      '<div class="knopfreihe"><button class="knopf rot" data-a="player-wirklich-zu">Beenden</button><button class="knopf gold" data-a="modal-zu">Weitermachen</button></div>');
+      '<div class="knopfreihe"><button class="knopf rot" data-a="player-wirklich-zu">Beenden</button><button class="knopf gold" data-a="player-weiter">Weitermachen</button></div>');
   } else {
     seq = null; renderPlayer();
   }
@@ -916,17 +1048,45 @@ document.addEventListener('click', e => {
     case 'reset-ja': localStorage.removeItem(SPEICHER); location.reload(); break;
 
     // Player
-    case 'satz': satzGeschafft(); break;
-    case 'halte-timer': halteTimer(); break;
-    case 'timer-stopp': stoppeTimer(); renderPlayer(); break;
-    case 'pause-plus': if(seq && seq.pauseRestPlusFn) seq.pauseRestPlusFn(30); break;
-    case 'pause-skip': pauseFertig(); break;
-    case 'weiter-uebung': stoppeTimer(); seq.idx++; renderPlayer(); break;
+    case 'satz': stoppeTimer(); satzGeschafft(); break;
+    case 'timer-los': case 'timer-neu': starteHalten(); break;
+    case 'timer-anhalten':
+      seq.rest = Math.max(1, Math.ceil((seq.endeMs - Date.now())/1000));
+      stoppeTimer();
+      seq.vorherModus = seq.modus;
+      seq.modus = 'angehalten';
+      malTimerBox();
+      break;
+    case 'timer-weiter': setzeTimer(seq.vorherModus || 'laeuft', Math.max(1, seq.rest)); break;
+    case 'auto-um':
+      autoAn = !autoAn;
+      localStorage.setItem('kk_auto', autoAn ? 'an' : 'aus');
+      if(!autoAn && timerIv){          // laufende Automatik anhalten statt abwürgen
+        seq.rest = Math.max(1, Math.ceil((seq.endeMs - Date.now())/1000));
+        stoppeTimer();
+        seq.vorherModus = seq.modus;
+        seq.modus = 'angehalten';
+      }
+      renderPlayer();
+      break;
+    case 'pause-plus':
+      seq.endeMs += 30000;
+      seq.rest = Math.ceil((seq.endeMs - Date.now())/1000);
+      seq.zuletztGepiept = seq.rest + 1;
+      malTimerBox();
+      break;
+    case 'pause-skip': stoppeTimer(); pauseVorbei(); break;
+    case 'weiter-uebung': zeigeUebung(seq.idx+1); break;
     case 'alternative': zeigeAlternativen(); break;
     case 'tausche': tauscheUebung(wert); break;
     case 'player-zu': playerSchliessen(); break;
-    case 'player-wirklich-zu': schliesseModal(); stoppeTimer(); seq=null; renderPlayer(); break;
-    case 'player-fertig': $('#player').classList.remove('offen'); document.body.classList.remove('fixiert'); render(); break;
+    case 'player-weiter':
+      schliesseModal();
+      if(seq && seq.modus==='angehalten' && autoAn) setzeTimer(seq.vorherModus || 'laeuft', Math.max(1, seq.rest));
+      else malTimerBox();
+      break;
+    case 'player-wirklich-zu': schliesseModal(); stoppeTimer(); wachSperreAus(); seq=null; renderPlayer(); break;
+    case 'player-fertig': $('#player').classList.remove('offen'); document.body.classList.remove('fixiert'); wachSperreAus(); render(); break;
 
     case 'modal-zu': schliesseModal(); break;
   }
